@@ -1,0 +1,17 @@
+services:
+  api:
+    build: .
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in .env}
+      ENABLE_EVAL: ${ENABLE_EVAL:-false}
+      DATABASE_PATH: /app/data/tomato.db
+      SUPPORT_LLM_URL: ${SUPPORT_LLM_URL:-}
+      SUPPORT_LLM_MODEL: ${SUPPORT_LLM_MODEL:-}
+      SUPPORT_LLM_KEY: ${SUPPORT_LLM_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - tomato_data:/app/data
+volumes:
+  tomato_data:
