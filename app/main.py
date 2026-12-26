@@ -11,6 +11,7 @@ from fastapi import FastAPI, Depends, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.concurrency import run_in_threadpool
 from .config import Settings
 from .db import Database
 from .dispatch import accept_offer,worker
@@ -72,7 +73,10 @@ def create_app(settings: Settings | None = None):
             yield
         finally:
             stop.set()
-            await task
+            try:
+                await task
+            finally:
+                db.close()
 
     app=FastAPI(title="Tomato Live",version="1.0.0",description="Order dispatch and live tracking API.",lifespan=lifespan)
     app.state.db=db
@@ -199,7 +203,7 @@ def create_app(settings: Settings | None = None):
     @app.post("/api/payments/webhook",tags=["Payments"])
     async def payment(request: Request,x_signature: Annotated[str|None,Header(alias="X-Signature")]=None):
         raw=await request.body()
-        return await asyncio.to_thread(process_payment,db,settings,raw,x_signature)
+        return await run_in_threadpool(process_payment,db,settings,raw,x_signature)
 
     @app.get("/api/orders/{order_id}/track",tags=["Tracking"],response_class=StreamingResponse,
              responses={200:{"content":{"text/event-stream":{}},"description":"SSE stream of JSON messages"}})

@@ -52,3 +52,30 @@ Observed stream:
 | status | DELIVERED | 0 |
 
 Hosted performance, persistent disk behavior, and optional external AI provider integration must be verified after deploying.
+
+## Concurrency performance update — 26 Dec 2026
+
+The database now reuses its connections, serializes writes with a process-local
+lock plus SQLite transactions, and filters rider capacity in indexed SQL.
+The integration suite now has **9 passing tests**, including 100 concurrent
+order/payment/location workflows and a pooled read-snapshot regression test.
+
+Re-ran the unchanged HTTP simulator against a single local Uvicorn process:
+```json
+{
+  "created": 300,
+  "delivered": 300,
+  "duplicate_assignments": 0,
+  "capacity_violations": 0,
+  "unique_assignments": 300,
+  "duration_seconds": 34.96,
+  "riders": 100,
+  "requested_orders": 300,
+  "rider_failures": []
+}
+```
+
+The real HTTP SSE smoke test also passed. These are local results, not a
+measurement of Render's free instance. Re-run the hosted benchmark after
+deploying the update. If it fails, inspect the server-side traceback and CPU/
+memory metrics rather than treating the HTTP status alone as a root cause.

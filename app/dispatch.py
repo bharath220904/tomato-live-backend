@@ -39,7 +39,7 @@ def dispatch_one(db, settings, order_id):
         # Try unoffered riders before retrying a previous rider after a cooldown.
         tried = {r["rider_id"]: r["latest"] for r in c.execute(
             "SELECT rider_id, MAX(created_at) AS latest FROM offers WHERE order_id=? GROUP BY rider_id", (order_id,))}
-        candidates = nearby(c,o["pickup_lat"],o["pickup_lng"],settings.radius_km,now,settings.offline_seconds)
+        candidates = nearby(c,o["pickup_lat"],o["pickup_lng"],settings.radius_km,now,settings.offline_seconds,available_only=True)
         # Candidates are already distance-sorted. One pass for new riders, then
         # cooldown retries; stop at the first capacity slot rather than scanning all.
         rider_id = None
@@ -50,10 +50,9 @@ def dispatch_one(db, settings, order_id):
                     continue
                 if previously_tried and tried[rid] > now-max(60,settings.offer_ttl*2):
                     continue
-                active,reserved = load(c,rid,now)
-                if active+reserved < r["capacity"]:
-                    rider_id = rid
-                    break
+                # nearby() already filtered capacity inside this transaction.
+                rider_id = rid
+                break
             if rider_id is not None:
                 break
         if rider_id is None:

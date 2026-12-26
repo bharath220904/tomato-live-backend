@@ -26,7 +26,7 @@ HTTP READY transitions atomically write a dispatch job, then return. The indepen
 
 ### Why SQLite for this single-deployable evaluation?
 
-SQLite WAL permits concurrent readers with a short serialized write transaction. SQLite R*Tree narrows the candidate set geographically; exact Haversine distance ranks it. One rider's location is overwritten (not appended for every ping), while relevant order tracking events are appended. The indexed timestamp determines availability at query time, so silence for 60 seconds immediately excludes the rider at the next query. The queue and event log are durable when the database is stored on a persistent disk.
+SQLite WAL permits concurrent readers with a short serialized write transaction. The application reuses a single writer behind a process lock and a bounded pool of six read-only connections. Requests wait for the writer without opening many competing SQLite connections. Every mutation still uses BEGIN IMMEDIATE; offer selection filters capacity with indexed SQL counts before distance ranking. SQLite R*Tree narrows the candidate set geographically; exact Haversine distance ranks it. One rider's location is overwritten (not appended for every ping), while relevant order tracking events are appended. The indexed timestamp determines availability at query time, so silence for 60 seconds immediately excludes the rider at the next query. The queue and event log are durable when the database is stored on a persistent disk.
 
 This is a single-instance design, not a horizontally distributed production architecture. For a city-wide fleet deployment, move order/offer transactions to PostgreSQL, use Redis GEO and TTL for locations, a durable broker with backpressure, and pub/sub for tracking fanout; archive tracking events. This implementation prioritizes correctness and the supplied benchmark over distributed infrastructure.
 
@@ -150,7 +150,7 @@ python -m scripts.simulator --url http://localhost:8000 --orders 200 --riders 10
 python -m scripts.simulator --url http://localhost:8000 --orders 300 --riders 100
 ```
 
-Use a fresh database for each simulator run so previous evaluation actors do not receive offers. The simulator creates actors, posts signed payments, transitions orders, sends moving rider pings, concurrently accepts offers, delivers, and checks duplicate assignment and capacity violations. CI runs the integration test suite.
+Use a fresh test database for each simulator run so previous evaluation actors do not receive offers. If you failed a run on Render, do not delete production data: use a separate test instance or a clean disposable evaluation deployment. Existing seeded riders can remain online for up to 60 seconds after a run. The simulator creates actors, posts signed payments, transitions orders, sends moving rider pings, concurrently accepts offers, delivers, and checks duplicate assignment and capacity violations. CI runs the integration test suite.
 
 ## Deploy and submit
 

@@ -1,4 +1,6 @@
 import sqlite3
+import threading
+from queue import LifoQueue
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -46,41 +48,78 @@ CREATE INDEX IF NOT EXISTS actors_role_ping ON actors(role,last_ping);
 """
 
 class Database:
-    def __init__(self, path: str):
+    """One writer and a bounded pool of readers per application process.
+
+    A process lock queues writes before they reach SQLite. The database
+    transaction remains the authority for atomic order/capacity checks.
+    """
+    def __init__(self, path: str, reader_count: int = 6):
         self.path = path
+        self._reader_count = reader_count
+        self._readers = LifoQueue(maxsize=reader_count)
+        self._writer = None
+        self._write_lock = threading.Lock()
 
     def connect(self):
-        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=10000")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        return conn
+        # Connections are reused across threads, never concurrently shared.
+        conn = sqlite3.connect(self.path, timeout=30, isolation_level=None,
+                               check_same_thread=False)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=30000")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     def init(self):
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        with self.read() as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript(SCHEMA)
+        try:
+            self._writer = self.connect()
+            self._writer.execute("PRAGMA journal_mode=WAL")
+            self._writer.executescript(SCHEMA)
+            for _ in range(self._reader_count):
+                conn = self.connect()
+                conn.execute("PRAGMA query_only=ON")
+                self._readers.put_nowait(conn)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        # Called after the server has drained requests and stopped dispatch.
+        while not self._readers.empty():
+            self._readers.get_nowait().close()
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
 
     @contextmanager
     def read(self):
-        conn = self.connect()
+        conn = self._readers.get()
         try:
             yield conn
         finally:
-            conn.close()
+            # SSE snapshot reads may explicitly BEGIN; end that transaction
+            # before reusing the connection so stale snapshots cannot leak.
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+            finally:
+                self._readers.put_nowait(conn)
 
     @contextmanager
     def write(self):
-        conn = self.connect()
-        try:
-            # A single short write transaction makes the capacity and order checks atomic.
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        with self._write_lock:
+            conn = self._writer
+            if conn is None:
+                raise RuntimeError("Database not initialized")
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise

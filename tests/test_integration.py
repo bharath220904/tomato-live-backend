@@ -167,6 +167,40 @@ class TestTomato(unittest.TestCase):
             response.json.return_value={"choices":[{"message":{"tool_calls":[{"function":{"name":"unknown"}}]}}]}
             self.assertEqual(choose_intent(cfg,"Where is my order?"),("track","local_fallback"))
 
+    def test_mixed_parallel_writes(self):
+        a=self.actors(4,2)
+        body={"restaurant_id":a["restaurants"][0]["id"],"total":120}
+        def submit(i):
+            headers={**auth(a["customers"][i%2]),"Idempotency-Key":f"burst-{i}"}
+            r=self.client.post("/api/orders",json=body,headers=headers)
+            if r.status_code != 201:
+                return r.status_code,r.text
+            oid=r.json()["id"]
+            payment=self.payment(oid)
+            if payment.status_code != 200:
+                return payment.status_code,payment.text
+            rider=a["riders"][i%4]
+            ping=self.client.post(f"/api/riders/{rider['id']}/location",
+                json={"lat":13,"lng":80},headers=auth(rider))
+            return ping.status_code,oid
+        with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
+            results=list(pool.map(submit,range(100)))
+        self.assertTrue(all(code==200 for code,_ in results),results)
+        self.assertEqual(len({oid for _,oid in results}),100)
+        with self.app.state.db.read() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM orders WHERE paid=1").fetchone()[0],100)
+
+    def test_pooled_read_snapshot_is_released(self):
+        self.actors()
+        db=self.app.state.db
+        with db.read() as c:
+            c.execute("BEGIN")
+            before=c.execute("SELECT COUNT(*) FROM actors").fetchone()[0]
+        self.actors()
+        with db.read() as c:
+            self.assertFalse(c.in_transaction)
+            self.assertGreater(c.execute("SELECT COUNT(*) FROM actors").fetchone()[0],before)
+
     def test_concurrent_idempotency(self):
         a=self.actors(); body={"restaurant_id":a["restaurants"][0]["id"],"total":30}
         headers={**auth(a["customers"][0]),"Idempotency-Key":"parallel"}

@@ -7,5 +7,9 @@ s=Settings()
 s.validate()
 db=Database(s.db_path)
 db.init()
-with db.write() as c:
-    print(json.dumps(create_actor(c,s,"admin"),indent=2))
+try:
+    with db.write() as c:
+        result = create_actor(c,s,"admin")
+    print(json.dumps(result,indent=2))
+finally:
+    db.close()

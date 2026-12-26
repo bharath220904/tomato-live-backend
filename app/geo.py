@@ -14,7 +14,7 @@ def put_location(c, rider_id, lat, lng, now):
     c.execute("INSERT OR REPLACE INTO rider_geo VALUES(?,?,?,?,?)", (row[0],lat,lat,lng,lng))
     return True
 
-def nearby(c, lat, lng, radius, now, offline):
+def nearby(c, lat, lng, radius, now, offline, available_only=False):
     dlat = radius / 110.5
     # Conservative bounding box, followed by exact Haversine filtering.
     extreme = min(89.99, abs(lat) + dlat)
@@ -25,8 +25,17 @@ def nearby(c, lat, lng, radius, now, offline):
         predicate += " AND g.max_lng>=? AND g.min_lng<=?"
         params += [lng-dlng,lng+dlng]
     params += [now-offline]
+    capacity = ""
+    if available_only:
+        # Indexed, correlated counts avoid two Python/SQLite calls for every
+        # candidate, and exclude full riders before computing distances.
+        capacity = """ AND a.capacity > (
+            (SELECT COUNT(*) FROM orders o WHERE o.rider_id=a.id AND o.status IN ('READY','PICKED_UP')) +
+            (SELECT COUNT(*) FROM offers f WHERE f.rider_id=a.id AND f.state='PENDING' AND f.expires_at>?)
+        )"""
+        params.append(now)
     rows = c.execute(f"""SELECT a.* FROM rider_geo g JOIN actors a ON a.rowid=g.actor_rowid
-        WHERE {predicate} AND a.role='rider' AND a.last_ping>?""", params).fetchall()
+        WHERE {predicate} AND a.role='rider' AND a.last_ping>?{capacity}""", params).fetchall()
     result = []
     for r in rows:
         dist = distance_km(lat,lng,r["lat"],r["lng"])
