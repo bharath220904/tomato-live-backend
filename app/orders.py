@@ -37,8 +37,7 @@ def create_order(db,settings,actor,body,key):
         oid = new_id()
         c.execute("""INSERT INTO orders(id,customer_id,restaurant_id,status,total,pickup_lat,pickup_lng,dropoff_lat,dropoff_lng,items_json,idem_key,request_hash,created_at,updated_at)
             VALUES(?,?,?,'PLACED',?,?,?,?,?,?,?,?,?,?)""",(oid,actor["id"],body.restaurant_id,str(body.total),*pickup,*dropoff,json.dumps(body.items),key,digest,now,now))
-        emit(c,oid,"status",settings,now)
-        return snapshot(c,get_order(c,oid),settings,now),True
+        return emit(c,oid,"status",settings,now),True
 
 NEXT = {"PLACED":"ACCEPTED","ACCEPTED":"READY","READY":"PICKED_UP","PICKED_UP":"DELIVERED"}
 ROLE = {"ACCEPTED":"restaurant","READY":"restaurant","PICKED_UP":"rider","DELIVERED":"rider"}
@@ -66,5 +65,4 @@ def set_status(db,settings,actor,order_id,target):
         elif target == "CANCELLED":
             c.execute("UPDATE offers SET state='CANCELLED' WHERE order_id=? AND state='PENDING'",(order_id,))
             c.execute("DELETE FROM dispatch_jobs WHERE order_id=?",(order_id,))
-        emit(c,order_id,"status",settings,now)
-        return snapshot(c,get_order(c,order_id),settings,now)
+        return emit(c,order_id,"status",settings,now)

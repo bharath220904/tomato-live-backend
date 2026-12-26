@@ -7,10 +7,9 @@ def distance_km(lat1, lng1, lat2, lng2):
     return 6371.0088 * 2 * math.asin(min(1, math.sqrt(h)))
 
 def put_location(c, rider_id, lat, lng, now):
-    row = c.execute("SELECT rowid FROM actors WHERE id=? AND role='rider'", (rider_id,)).fetchone()
+    row = c.execute("UPDATE actors SET lat=?,lng=?,last_ping=? WHERE id=? AND role='rider' RETURNING rowid", (lat,lng,now,rider_id)).fetchone()
     if row is None:
         return False
-    c.execute("UPDATE actors SET lat=?,lng=?,last_ping=? WHERE id=?", (lat,lng,now,rider_id))
     c.execute("INSERT OR REPLACE INTO rider_geo VALUES(?,?,?,?,?)", (row[0],lat,lat,lng,lng))
     return True
 

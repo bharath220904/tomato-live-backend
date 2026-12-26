@@ -7,4 +7,4 @@ COPY scripts ./scripts
 RUN mkdir -p /app/data && useradd --create-home tomato && chown -R tomato:tomato /app
 USER tomato
 EXPOSE 8000
-CMD ["sh","-c","uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+CMD ["sh","-c","uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --no-access-log"]

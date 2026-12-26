@@ -42,3 +42,21 @@ Likely questions:
 4. What if rider goes offline after taking an order? Tracking marks them offline and ETA null. This demo does not automatically reassign already accepted orders; operational intervention is required.
 5. Why reserve pending offers? Without reservation, the same rider could receive many offers that cannot be honored.
 6. How would you scale past SQLite? Separate services with Postgres row-level locking, Redis GEO, queue and pub/sub; use global rate limiting and observability.
+
+
+## Small-instance performance optimization
+
+- Every order mutation and dispatch reservation still runs under a serialized
+  SQLite `BEGIN IMMEDIATE` transaction; the partial unique indexes remain.
+- The worker groups up to eight independent jobs in each transaction. Capacity
+  checks include earlier reservations in that same batch. No route batching
+  or surge-based assignment is claimed.
+- The bounded HTTP worker pool reduces context switching and contention.
+- JWT verification happens before a request handler; the handler checks the
+  actor against the database in the same synchronous worker as its operation.
+  This is not a bypass or an auth cache.
+- The rate limiter is direct ASGI middleware, avoiding per-request task
+  wrappers. A tracking event snapshot is reused for the corresponding API
+  response rather than queried and calculated twice.
+- SQLite location updates use `UPDATE ... RETURNING rowid` before the R*Tree
+  update in the same transaction. Offline and expiry rules have not changed.

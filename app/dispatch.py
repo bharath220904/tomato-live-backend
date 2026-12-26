@@ -23,52 +23,62 @@ def load(c, rider_id, now):
 
 def dispatch_one(db, settings, order_id):
     with db.write() as c:
-        now = time.time()
-        job = c.execute("SELECT * FROM dispatch_jobs WHERE order_id=?", (order_id,)).fetchone()
-        if not job or job["due_at"] > now:
-            return
-        o = c.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
-        if not o or o["status"] != "READY" or o["rider_id"]:
-            c.execute("DELETE FROM dispatch_jobs WHERE order_id=?", (order_id,))
-            return
-        c.execute("UPDATE offers SET state='EXPIRED' WHERE order_id=? AND state='PENDING' AND expires_at<=?", (order_id,now))
-        pending = c.execute("SELECT * FROM offers WHERE order_id=? AND state='PENDING'", (order_id,)).fetchone()
-        if pending:
-            enqueue(c,order_id,pending["expires_at"])
-            return
-        # Try unoffered riders before retrying a previous rider after a cooldown.
-        tried = {r["rider_id"]: r["latest"] for r in c.execute(
-            "SELECT rider_id, MAX(created_at) AS latest FROM offers WHERE order_id=? GROUP BY rider_id", (order_id,))}
-        candidates = nearby(c,o["pickup_lat"],o["pickup_lng"],settings.radius_km,now,settings.offline_seconds,available_only=True)
-        # Candidates are already distance-sorted. One pass for new riders, then
-        # cooldown retries; stop at the first capacity slot rather than scanning all.
-        rider_id = None
-        for previously_tried in (False, True):
-            for _,r in candidates:
-                rid = r["id"]
-                if (rid in tried) != previously_tried:
-                    continue
-                if previously_tried and tried[rid] > now-max(60,settings.offer_ttl*2):
-                    continue
-                # nearby() already filtered capacity inside this transaction.
-                rider_id = rid
-                break
-            if rider_id is not None:
-                break
-        if rider_id is None:
-            enqueue(c,order_id,now+2)
-            return
-        expiry = now + settings.offer_ttl
-        c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?)",(new_id(),order_id,rider_id,"PENDING",now,expiry))
-        enqueue(c,order_id,expiry)
+        _dispatch_one(c, settings, order_id)
+
+def _dispatch_one(c, settings, order_id):
+    now = time.time()
+    job = c.execute("SELECT * FROM dispatch_jobs WHERE order_id=?", (order_id,)).fetchone()
+    if not job or job["due_at"] > now:
+        return
+    o = c.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+    if not o or o["status"] != "READY" or o["rider_id"]:
+        c.execute("DELETE FROM dispatch_jobs WHERE order_id=?", (order_id,))
+        return
+    c.execute("UPDATE offers SET state='EXPIRED' WHERE order_id=? AND state='PENDING' AND expires_at<=?", (order_id,now))
+    pending = c.execute("SELECT * FROM offers WHERE order_id=? AND state='PENDING'", (order_id,)).fetchone()
+    if pending:
+        enqueue(c,order_id,pending["expires_at"])
+        return
+    # Try unoffered riders before retrying a previous rider after a cooldown.
+    tried = {r["rider_id"]: r["latest"] for r in c.execute(
+        "SELECT rider_id, MAX(created_at) AS latest FROM offers WHERE order_id=? GROUP BY rider_id", (order_id,))}
+    candidates = nearby(c,o["pickup_lat"],o["pickup_lng"],settings.radius_km,now,settings.offline_seconds,available_only=True)
+    # Candidates are already distance-sorted. One pass for new riders, then
+    # cooldown retries; stop at the first capacity slot rather than scanning all.
+    rider_id = None
+    for previously_tried in (False, True):
+        for _,r in candidates:
+            rid = r["id"]
+            if (rid in tried) != previously_tried:
+                continue
+            if previously_tried and tried[rid] > now-max(60,settings.offer_ttl*2):
+                continue
+            # nearby() already filtered capacity inside this transaction.
+            rider_id = rid
+            break
+        if rider_id is not None:
+            break
+    if rider_id is None:
+        enqueue(c,order_id,now+2)
+        return
+    expiry = now + settings.offer_ttl
+    c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?)",(new_id(),order_id,rider_id,"PENDING",now,expiry))
+    enqueue(c,order_id,expiry)
+
+def dispatch_batch(db, settings, ids):
+    # Small batches reduce commit and scheduling overhead. Every reservation
+    # from an earlier job is visible to the next job in the same transaction.
+    with db.write() as c:
+        for order_id in ids:
+            _dispatch_one(c, settings, order_id)
 
 async def worker(db, settings, stop):
     while not stop.is_set():
         try:
             ids = await asyncio.to_thread(jobs_due,db,time.time())
-            for order_id in ids:
+            for offset in range(0,len(ids),8):
                 if stop.is_set(): return
-                await asyncio.to_thread(dispatch_one,db,settings,order_id)
+                await asyncio.to_thread(dispatch_batch,db,settings,ids[offset:offset+8])
             await asyncio.sleep(0 if len(ids)==100 else settings.poll_seconds)
         except asyncio.CancelledError:
             raise
@@ -100,5 +110,4 @@ def accept_offer(db, settings, rider_id, offer_id):
         if changed != 1: err(409,"ORDER_UNAVAILABLE","Order was already assigned.")
         c.execute("UPDATE offers SET state='ACCEPTED' WHERE id=?",(offer_id,))
         c.execute("DELETE FROM dispatch_jobs WHERE order_id=?",(order["id"],))
-        emit(c,order["id"],"assigned",settings,now)
-        return snapshot(c,c.execute("SELECT * FROM orders WHERE id=?",(order["id"],)).fetchone(),settings,now)
+        return emit(c,order["id"],"assigned",settings,now)

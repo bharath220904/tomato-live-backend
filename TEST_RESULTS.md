@@ -79,3 +79,35 @@ The real HTTP SSE smoke test also passed. These are local results, not a
 measurement of Render's free instance. Re-run the hosted benchmark after
 deploying the update. If it fails, inspect the server-side traceback and CPU/
 memory metrics rather than treating the HTTP status alone as a root cause.
+
+## Small-instance performance update — 26 Dec 2026
+
+- 11/11 integration tests passed, including the two new authentication and
+  rate-limiting regression tests.
+- The unchanged 300-order / 100-rider HTTP simulator completed on a local
+  single-process Uvicorn server in **16.07 seconds**.
+- The server was also tested under an approximate low-CPU constraint:
+  pinned to one CPU and allowed to run for 10 ms of each 100 ms period
+  (SIGSTOP/SIGCONT); the simulator ran separately. This is a local synthetic
+  duty-cycle experiment, not a measurement of Render's actual CPU allocation,
+  network latency, storage or proxy behavior.
+
+```json
+{
+  "created": 300,
+  "delivered": 300,
+  "duplicate_assignments": 0,
+  "capacity_violations": 0,
+  "unique_assignments": 300,
+  "duration_seconds": 53.39,
+  "riders": 100,
+  "requested_orders": 300,
+  "rider_failures": []
+}
+```
+
+Both fresh databases were audited directly: 300 DELIVERED orders, and zero
+orders with more than one accepted offer. The real HTTP SSE smoke test passed.
+Live Render performance still requires verification; these local results
+do not establish a hosted pass. The simulator and required API contract
+were not changed.

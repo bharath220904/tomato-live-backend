@@ -10,6 +10,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
+from app.security import issue_token
 
 SECRET="whsec_aiopen_r2_test"
 
@@ -200,6 +201,38 @@ class TestTomato(unittest.TestCase):
         with db.read() as c:
             self.assertFalse(c.in_transaction)
             self.assertGreater(c.execute("SELECT COUNT(*) FROM actors").fetchone()[0],before)
+
+    def test_signed_claims_still_require_database_actor(self):
+        a=self.actors(1)
+        rider=a["riders"][0]
+        path=f"/api/riders/{rider['id']}/offers"
+        missing={"token":issue_token(self.settings,"nonexistent","admin")}
+        wrong={"token":issue_token(self.settings,rider["id"],"admin")}
+        for invalid in (missing,wrong):
+            self.assertEqual(self.client.get(path,headers=auth(invalid)).status_code,401)
+            self.assertEqual(self.client.post(f"/api/riders/{rider['id']}/location",
+                headers=auth(invalid),json={"lat":13,"lng":80}).status_code,401)
+        self.assertEqual(self.client.get(path,headers=auth(a["customers"][0])).status_code,403)
+        self.assertEqual(self.client.get(path,headers=auth(rider)).status_code,200)
+
+    def test_asgi_rate_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cfg=replace(self.settings,db_path=folder+"/rate.db",rate_limit=2)
+            with TestClient(create_app(cfg)) as client:
+                a=client.post("/api/eval/actors",json={"riders":1,"restaurants":0,
+                    "customers":0,"near":{"lat":13,"lng":80},"rider_capacity":2}).json()
+                rider=a["riders"][0]
+                path=f"/api/riders/{rider['id']}/offers"
+                # Fixed clock to avoid a clock-minute boundary during the test.
+                now=time.time()
+                with patch("app.main.time.time",return_value=now):
+                    self.assertEqual(client.get(path,headers=auth(rider)).status_code,200)
+                    self.assertEqual(client.get(path,headers=auth(rider)).status_code,200)
+                    response=client.get(path,headers=auth(rider))
+                    self.assertEqual(response.status_code,429)
+                    self.assertEqual(response.json()["error"]["code"],"RATE_LIMITED")
+                    self.assertIn("Retry-After",response.headers)
+                self.assertEqual(client.get("/health").status_code,200)
 
     def test_concurrent_idempotency(self):
         a=self.actors(); body={"restaurant_id":a["restaurants"][0]["id"],"total":30}

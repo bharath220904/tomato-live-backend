@@ -32,6 +32,7 @@ def snapshot(c, order, settings, now=None):
 def emit(c, order_id, kind, settings, now):
     o = c.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
     payload = snapshot(c,o,settings,now)
-    payload["type"] = kind
+    event = {**payload, "type": kind}
     c.execute("INSERT INTO tracking_events(order_id,kind,payload,created_at) VALUES(?,?,?,?)",
-              (order_id,kind,json.dumps(payload,separators=(",",":")),now))
+              (order_id,kind,json.dumps(event,separators=(",",":")),now))
+    return payload
