@@ -111,3 +111,34 @@ orders with more than one accepted offer. The real HTTP SSE smoke test passed.
 Live Render performance still requires verification; these local results
 do not establish a hosted pass. The simulator and required API contract
 were not changed.
+
+
+## Live deployment verification — 26 Dec 2026
+
+Candidate-reported terminal output against the free Render Docker service
+at https://tomato-live-backend-0ymn.onrender.com, application commit c39cdb3:
+
+| Metric | Live run 1 | Live run 2 |
+|---|---:|---:|
+| Orders requested / created / delivered | 300 / 300 / 300 | 300 / 300 / 300 |
+| Riders | 100 | 100 |
+| Unique assignments | 300 | 300 |
+| Duplicate assignments | 0 | 0 |
+| Capacity violations | 0 | 0 |
+| Rider failures | 0 | 0 |
+| Duration (seconds) | 122.28 | 123.33 |
+
+All orders were delivered in both runs. The strict 120-second target was
+narrowly missed in both runs; do not claim a hosted timing pass.
+The unchanged live SSE smoke command subsequently passed:
+
+```text
+SSE PASS: [["snapshot", "PLACED", null], ["status", "ACCEPTED", null],
+["status", "READY", null], ["assigned", "READY", 280],
+["status", "PICKED_UP", 280], ["location", "PICKED_UP", 28],
+["status", "DELIVERED", 0]]
+```
+
+Free hosting can suspend on inactivity, has limited compute and uses
+ephemeral local storage. These observations do not guarantee future uptime
+or performance. The evaluator should create fresh actors and orders.

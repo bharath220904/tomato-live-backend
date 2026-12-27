@@ -2,6 +2,16 @@
 
 Backend submission for Software Engineer (Backend), Round 2. FastAPI, Python 3.12, SQLite WAL with R*Tree geographic indexing, a durable dispatch queue, JWT authentication, signed payment webhooks, SSE, and grounded order-support tools.
 
+## Live evaluation links
+
+- Backend: https://tomato-live-backend-0ymn.onrender.com
+- Swagger/OpenAPI: https://tomato-live-backend-0ymn.onrender.com/docs
+- Health: https://tomato-live-backend-0ymn.onrender.com/health
+- Optional visual dashboard: https://tomato-live-backend-0ymn.onrender.com/dashboard
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the dedicated architecture diagram,
+data model, concurrency invariants and trade-offs.
+
 ## Architecture
 
 ```mermaid
@@ -87,6 +97,28 @@ All protected endpoints use `Authorization: Bearer <token>`. Errors share `{"err
 ```
 
 Response includes riders (id/token/capacity), restaurants and customers (id/token). Created actors receive the supplied near coordinates; riders start online and must continue pinging. Evaluation hook is disabled by default; explicitly enable it for judging. In production, disable this hook, replace fixture secret, and bootstrap an administrator on the trusted server using `python -m scripts.create_admin`.
+
+### Test logins / evaluator credentials
+
+This API uses 24-hour actor JWTs, not shared usernames/passwords or
+hard-coded login tokens. With evaluation mode enabled, create fresh
+customer, restaurant and rider test identities using the documented endpoint.
+The response supplies each actor's id and bearer token. In Swagger, authorize
+using the token belonging to the role being tested. In PowerShell:
+
+```powershell
+$base = "https://tomato-live-backend-0ymn.onrender.com"
+$testActors = Invoke-RestMethod -Method Post -Uri "$base/api/eval/actors" -ContentType "application/json" -Body '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":13.05,"lng":80.23},"rider_capacity":2}'
+$customerHeaders = @{Authorization = "Bearer " + $testActors.customers[0].token}
+$restaurantHeaders = @{Authorization = "Bearer " + $testActors.restaurants[0].token}
+$riderHeaders = @{Authorization = "Bearer " + $testActors.riders[0].token}
+```
+
+No external login or personal account is required to use this evaluator hook.
+For admin testing on a trusted local instance, set the local environment
+variables and run `python -m scripts.create_admin` to generate an administrator
+token. There is deliberately no public admin-token creation endpoint or
+shared administrator login. Do not commit minted tokens.
 
 ### Create order
 
@@ -181,3 +213,49 @@ Rate limiting is implemented per token in fixed one-minute windows (600/minute, 
 ## Optional visual dashboard
 
 Open `http://127.0.0.1:8000/dashboard` after starting the server with ENABLE_EVAL=true. Click Run live demo to create evaluation actors, an order, sign the required mock payment, offer/accept, simulate rider movement, track the real SSE stream and deliver. The coordinate plot is schematic (not road navigation); the accelerated motion pings are for a short demonstration. All displayed order data comes from the backend. The public test fixture is used solely for the mock HMAC, via Web Crypto (localhost or HTTPS required). Dashboard is unavailable when evaluation mode is disabled. The mandatory API contract is unchanged.
+
+
+## Feature status and observed verification
+
+| Requirement | Implementation and evidence |
+|---|---|
+| M1 Auth and roles | JWT, database-backed actor lookup, role/ownership checks, validation and consistent errors; local regression tests pass |
+| M2 State machine / idempotency | Transactional transitions and unique idempotency keys; local tests pass |
+| M3 Locations / offline detection | SQLite R*Tree, latest-point upsert, 60-second freshness; local tests pass |
+| M4 Dispatch | Durable asynchronous queue, nearest eligible rider, 30-second expiry, capacity reservation and atomic acceptance; two latest live 300-order runs delivered every order with zero duplicate assignments and capacity violations, but took 122.28s and 123.33s (target 120s) |
+| M5 Tracking | SSE snapshot, status, assignment, location, ETA and delivery; live smoke test passed |
+| M6 Payments | Signed mock webhook, timestamp/amount validation and idempotent replay rejection; local tests pass and live simulator exercised signed payments |
+| M7 Support | Deterministic tool-backed answers and delay codes; local tests pass; optional external model tool selection is mocked in tests and not verified with a live provider |
+| G1 Integration tests | 11 tests passed in local execution |
+| G2 Simulator | Unchanged 300-order/100-rider simulator; both latest live runs delivered 300/300 |
+| Bonus | Per-token rate limiting implemented and tested locally. Route-optimized batching and surge-aware matching are not implemented |
+
+### AI usage log
+
+AI tools are permitted in this round. This project was developed with
+substantial ChatGPT assistance: generating and revising the initial FastAPI
+modules, SQLite schema and dispatch logic; the tracking and support code;
+the optional dashboard; integration tests and simulator; deployment
+configuration and documentation; and diagnosing concurrency errors and
+optimizing performance after failed live tests. ChatGPT also ran local test
+suites and benchmarks in its own workspace.
+
+The candidate operated the Windows/VS Code project, installed and applied
+updates, ran terminal tests, created and pushed the GitHub repository,
+configured and deployed the Render service, and performed the live smoke
+and load tests. The candidate should independently review the implementation
+and be able to explain every shipped line before certifying the submission.
+Reported live results are from the candidate's terminal output; local
+synthetic results are not presented as live benchmarks. The optional external
+AI tool-routing feature was not exercised against a real provider in the
+observed tests.
+
+### Hosted evaluation availability
+
+The free Render instance can suspend on inactivity and may take time to wake
+up. Local SQLite data is ephemeral across instance replacement or redeploy.
+The evaluation hook creates fresh test identities without depending on
+previous state. Keep the service, repository and evaluation configuration
+available through the required 31 January review period. This is not a
+guarantee of continuous uptime; production reliability would require
+always-on compute and persistent storage.
